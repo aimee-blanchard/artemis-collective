@@ -16,24 +16,31 @@ Colors and fonts live at the top of `style.css`. Images live in `images/`.
 4. Custom domain (optional): add a file named `CNAME` containing the domain, then point the
    domain's DNS at GitHub Pages (same steps as jraft.co).
 
-## 2. Connect the inquiry form (email on every submission)
+## 2. Connect the inquiry form
 
-GitHub Pages only serves files — it can't receive a form. Formspree receives it for you,
-emails you each inquiry, and keeps every submission in a dashboard you can log into.
+GitHub Pages only serves files — it can't receive a form. The inquiry form on `inquire.html`
+POSTs JSON to a small Cloudflare Worker (`artemis-inquiry`), which forwards each submission
+to a Grok Bot webhook routine. The routine notifies you in chat. The Worker does not store
+submissions, and visitor contact info is not kept by a third-party form company.
 
-1. Sign up at formspree.io (free plan: 50 submissions/month).
-2. **New form** → name it "Artemis Inquiry" → set the email it should notify.
-3. Copy the form ID (the part after `/f/` in its endpoint, e.g. `xyzabcd`).
-4. In `inquire.html`, replace `YOUR_FORM_ID` with it. Commit and push.
-5. Submit a test inquiry on the live site and confirm the email arrives
-   (the very first submission asks you to confirm the address).
+The form already points at `https://artemis-inquiry.aimee-blanchard.workers.dev/`. Do not put
+a webhook URL or key in this repo or in the page source.
 
-**Texts:** Formspree's free plan doesn't text. The simplest route on iPhone: in Mail, make the
-Formspree sender a VIP (or turn on notifications for that thread), so each inquiry buzzes like a
-text. Paid Formspree plans and Zapier can send real SMS later if wanted.
+To create the Worker (the same approach as jraft.co's `jraft-inquiry` relay):
 
-**File uploads** (photos/plans) need a paid Formspree plan, so the form leaves them out for now;
-ask for photos in your reply.
+1. Sign in at the Cloudflare dashboard (a free account is enough; no credit card).
+2. Open **Workers & Pages** (under **Compute**), choose **Create**, and start from the Hello World template.
+3. Name it `artemis-inquiry` and **Deploy**.
+4. Click **Edit code**, replace the starter with the Worker source (the same relay as
+   `jraft-inquiry`, with the CORS allowlist set to `https://artemistudio.co` and
+   `https://www.artemistudio.co`), then **Deploy** again.
+5. Open the Worker's **Settings → Variables and Secrets**. Add `WEBHOOK_URL` as **Text** and
+   `WEBHOOK_KEY` as a **Secret**, using the webhook URL and key from the
+   "artemistudio.co inquiry form" routine panel. Save / Deploy.
+
+After the Worker is live, submit a test inquiry on the site and confirm a chat notification arrives.
+
+The form has no file-upload field; ask for photos or plans in your reply.
 
 ## 3. Adding renderings later
 
