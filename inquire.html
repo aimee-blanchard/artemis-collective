@@ -59,26 +59,19 @@
   <hr class="divider">
   <div style="height: clamp(40px, 6vw, 80px)"></div>
 
-  <!--
-    Submissions go to Formspree, which emails you and keeps every inquiry in its dashboard.
-    SETUP: replace YOUR_FORM_ID below with the ID from your Formspree form (see README.md).
-  -->
-  <form class="inquiry" id="inquiry" action="https://formspree.io/f/YOUR_FORM_ID" method="POST">
-    <input type="hidden" name="_subject" value="New inquiry — The Artemis Collective">
-    <input class="hp" type="text" name="_gotcha" tabindex="-1" autocomplete="off" aria-hidden="true">
-
+  <form class="inquiry" id="inquiry" method="post" action="#" autocomplete="on" novalidate aria-label="Project inquiry">
     <div class="field"><label class="caps" for="first">First name <span class="req">*</span></label><input id="first" name="first_name" required autocomplete="given-name"></div>
     <div class="field"><label class="caps" for="last">Last name <span class="req">*</span></label><input id="last" name="last_name" required autocomplete="family-name"></div>
-    <div class="field"><label class="caps" for="phone">Phone <span class="req">*</span></label><input id="phone" name="phone" type="tel" required autocomplete="tel"></div>
-    <div class="field"><label class="caps" for="email">Email <span class="req">*</span></label><input id="email" name="email" type="email" required autocomplete="email"></div>
+    <div class="field"><label class="caps" for="phone">Phone <span class="req">*</span></label><input id="phone" name="phone" type="tel" required autocomplete="tel" inputmode="tel" maxlength="32"></div>
+    <div class="field"><label class="caps" for="email">Email <span class="req">*</span></label><input id="email" name="email" type="email" required autocomplete="email" inputmode="email" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="200"></div>
     <div class="field full"><label class="caps" for="date">Estimated desired start date <span class="req">*</span></label><input id="date" name="desired_start" type="date" required></div>
     <div class="field full"><label class="caps" for="address">Project address <span class="req">*</span></label><input id="address" name="project_address" required autocomplete="street-address"></div>
     <div class="trio">
       <div class="field"><label class="caps" for="city">City <span class="req">*</span></label><input id="city" name="city" required autocomplete="address-level2"></div>
       <div class="field"><label class="caps" for="state">State <span class="req">*</span></label><input id="state" name="state" required autocomplete="address-level1"></div>
-      <div class="field"><label class="caps" for="zip">Zip <span class="req">*</span></label><input id="zip" name="zip" required inputmode="numeric" autocomplete="postal-code"></div>
+      <div class="field"><label class="caps" for="zip">Zip <span class="req">*</span></label><input id="zip" name="zip" required inputmode="numeric" autocomplete="postal-code" maxlength="11"></div>
     </div>
-    <div class="field full"><label class="caps" for="msg">Tell us a bit about your project and the scope of work <span class="req">*</span></label><textarea id="msg" name="message" required></textarea></div>
+    <div class="field full"><label class="caps" for="msg">Tell us a bit about your project and the scope of work <span class="req">*</span></label><textarea id="msg" name="message" required maxlength="5000"></textarea></div>
 
     <fieldset class="choices" id="types">
       <legend class="caps">Type of project <span class="req">*</span></legend>
@@ -104,6 +97,11 @@
     <p class="privacy">Your info is only used to reply to your inquiry and is never sold or shared.</p>
     <p class="form-status" id="status" role="status"></p>
     <div class="form-actions"><button class="btn caps" type="submit">Submit inquiry</button></div>
+    <!-- Honeypot: left blank by people. A filled value is dropped and never sent. -->
+    <div class="hp" aria-hidden="true">
+      <label for="inquiry-hp">Leave blank</label>
+      <input id="inquiry-hp" name="inquiry_hp" type="text" tabindex="-1" autocomplete="off" autocapitalize="off" spellcheck="false">
+    </div>
   </form>
 
   <p class="thanks" id="thanks" hidden>Thank you — your inquiry is on its way. We’ll be in touch soon.</p>
@@ -124,36 +122,150 @@
 </footer>
 
 <script>
-// Send the form in the background so the visitor stays on the page and sees a thank-you.
-// Without JavaScript the form still posts normally to Formspree.
+const INQUIRY_ENDPOINT = 'https://artemis-inquiry.aimee-blanchard.workers.dev/';
+
+// Inquiry form. Drops honeypot hits and anything submitted too fast, then POSTs once.
 (function () {
+  var MIN_DWELL_MS = 3000;
   var form = document.getElementById('inquiry');
+  if (!form) return;
   var status = document.getElementById('status');
-  var btn = form.querySelector('button');
+  var thanks = document.getElementById('thanks');
+  var btn = form.querySelector('button[type="submit"]');
+  var loadedAt = Date.now();
+  var sending = false;
+  var done = false;
+
+  function field(name) { return form.elements[name]; }
+  function value(name) {
+    var el = field(name);
+    return el ? String(el.value || '').trim() : '';
+  }
+
+  function validEmail(email) {
+    if (email.indexOf('..') !== -1) return false;
+    return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email);
+  }
+  function validPhone(phone) {
+    if (!phone) return false;
+    if (/[^0-9+\s().-]/.test(phone)) return false;
+    var digits = phone.replace(/\D/g, '').length;
+    return digits >= 7 && digits <= 15;
+  }
+  function validZip(zip) {
+    if (!zip) return false;
+    return /^\d{5}(?:[-\s]?\d{4})?$/.test(zip);
+  }
+
+  var typeBoxes = [].slice.call(form.querySelectorAll('input[name="project_type"]'));
+  function checkedTypes() {
+    return typeBoxes.filter(function (b) { return b.checked; }).map(function (b) { return b.value; });
+  }
+  function projectType() {
+    return checkedTypes().join(', ');
+  }
+
+  function applyValidity() {
+    field('first_name').setCustomValidity(value('first_name') ? '' : 'Please enter your first name.');
+    field('last_name').setCustomValidity(value('last_name') ? '' : 'Please enter your last name.');
+    field('phone').setCustomValidity(value('phone') ? (validPhone(value('phone')) ? '' : 'Please enter a phone number with at least 7 digits.') : 'Please enter your phone number.');
+    field('email').setCustomValidity(value('email') ? (validEmail(value('email')) ? '' : 'Please enter a valid email address.') : 'Please enter your email.');
+    field('desired_start').setCustomValidity(value('desired_start') ? '' : 'Please enter an estimated start date.');
+    field('project_address').setCustomValidity(value('project_address') ? '' : 'Please enter the project address.');
+    field('city').setCustomValidity(value('city') ? '' : 'Please enter the city.');
+    field('state').setCustomValidity(value('state') ? '' : 'Please enter the state.');
+    field('zip').setCustomValidity(value('zip') ? (validZip(value('zip')) ? '' : 'Enter a 5-digit ZIP code, or ZIP+4.') : 'Please enter the ZIP code.');
+    field('message').setCustomValidity(value('message') ? '' : 'Please tell us about your project.');
+    field('budget').setCustomValidity(value('budget') ? '' : 'Please choose an estimated budget.');
+    typeBoxes[0].setCustomValidity(checkedTypes().length ? '' : 'Please choose at least one type of project.');
+  }
+
+  ['first_name', 'last_name', 'phone', 'email', 'desired_start', 'project_address', 'city', 'state', 'zip', 'message', 'budget'].forEach(function (name) {
+    var el = field(name);
+    if (!el) return;
+    el.addEventListener('input', function () { this.setCustomValidity(''); });
+    el.addEventListener('change', function () { this.setCustomValidity(''); });
+  });
+  typeBoxes.forEach(function (b) {
+    b.addEventListener('change', function () { typeBoxes[0].setCustomValidity(''); });
+  });
+
+  function showError(message) { status.textContent = message; }
+  function showSuccess() {
+    done = true;
+    form.hidden = true;
+    form.setAttribute('aria-busy', 'false');
+    thanks.hidden = false;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  function showSendError() {
+    sending = false;
+    form.setAttribute('aria-busy', 'false');
+    btn.disabled = false;
+    showError('Something went wrong. Please try again in a moment.');
+  }
+
   form.addEventListener('submit', function (ev) {
     ev.preventDefault();
-    if (!form.querySelector('#types input:checked')) {
-      status.textContent = 'Please choose at least one type of project.';
-      document.getElementById('types').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (done || sending) return;
+    // A filled honeypot is a bot. Show the same success state and do not send.
+    if (value('inquiry_hp')) { showSuccess(); return; }
+    showError('');
+    applyValidity();
+    if (!form.reportValidity()) {
+      if (!checkedTypes().length) {
+        document.getElementById('types').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
       return;
     }
-    if (form.action.indexOf('YOUR_FORM_ID') !== -1) {
-      status.textContent = 'This form isn’t connected yet — add the Formspree form ID.';
+    if (Date.now() - loadedAt < MIN_DWELL_MS) {
+      showError('Please wait a moment, then try again.');
       return;
     }
+    if (typeof fetch !== 'function') {
+      showError('Please email hello@artemistudio.co instead.');
+      return;
+    }
+
+    var payload = {
+      first_name: value('first_name'),
+      last_name: value('last_name'),
+      phone: value('phone'),
+      email: value('email'),
+      desired_start: value('desired_start'),
+      project_address: value('project_address'),
+      city: value('city'),
+      state: value('state'),
+      zip: value('zip'),
+      message: value('message'),
+      project_type: projectType(),
+      budget: value('budget'),
+      referral: value('referral'),
+      submitted_at: new Date().toISOString(),
+      page: location.href
+    };
+    var opts = {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    };
+
+    sending = true;
     btn.disabled = true;
-    status.textContent = 'Sending…';
-    fetch(form.action, { method: 'POST', body: new FormData(form), headers: { Accept: 'application/json' } })
-      .then(function (r) {
-        if (!r.ok) throw new Error();
-        form.hidden = true;
-        document.getElementById('thanks').hidden = false;
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      })
-      .catch(function () {
-        status.textContent = 'Something went wrong. Please try again in a moment.';
-        btn.disabled = false;
-      });
+    showError('Sending…');
+    form.setAttribute('aria-busy', 'true');
+
+    var controller = typeof AbortController === 'function' ? new AbortController() : null;
+    var timeout = setTimeout(function () { if (controller) controller.abort(); }, 20000);
+    if (controller) opts.signal = controller.signal;
+    fetch(INQUIRY_ENDPOINT, opts).then(function (res) {
+      if (!res.ok) throw new Error('Request failed');
+      showSuccess();
+    }).catch(function () {
+      showSendError();
+    }).then(function () {
+      clearTimeout(timeout);
+    });
   });
 })();
 </script>
